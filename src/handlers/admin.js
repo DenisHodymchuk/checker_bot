@@ -229,6 +229,47 @@ function registerAdminHandlers(bot, schedulerCallbacks = {}) {
     );
   });
 
+  // Команда /topic_name — ручне задання назви гілки за ID
+  // Формат: /topic_name <ID> <Назва гілки>
+  bot.command('topic_name', async (ctx) => {
+    const permitted = await isAdmin(ctx);
+    if (!permitted) {
+      return ctx.reply('⛔️ Тільки адміністратор може задавати назви гілок.');
+    }
+
+    const args = ctx.message.text.split(/\s+/).slice(1);
+    if (args.length < 2) {
+      const knownTopics = await getKnownTopics();
+      const entries = Object.entries(knownTopics);
+      let listText = '📋 <b>Відомі гілки:</b>\n\n';
+      if (entries.length === 0) {
+        listText += '<i>Поки що бот не знає жодної гілки.</i>\n';
+      } else {
+        for (const [tid, tName] of entries) {
+          listText += `• ID: <code>${tid}</code> — ${escapeHtml(tName)}\n`;
+        }
+      }
+      listText += '\nЩоб задати назву гілки вручну:\n<code>/topic_name &lt;ID&gt; &lt;Назва&gt;</code>\nНаприклад: <code>/topic_name 15 Скріни кроків</code>';
+      return ctx.reply(listText, { parse_mode: 'HTML' });
+    }
+
+    const targetId = args[0].replace(/^#/, '').trim();
+    const name = args.slice(1).join(' ').trim();
+
+    if (!targetId || !name) {
+      return ctx.reply('⚠️ Формат: <code>/topic_name &lt;ID&gt; &lt;Назва&gt;</code>\nНаприклад: <code>/topic_name 15 Скріни кроків</code>', { parse_mode: 'HTML' });
+    }
+
+    await saveKnownTopic(targetId, name);
+    await ctx.reply(
+      `✅ <b>Назву гілки оновлено!</b>\n\n` +
+      `📌 ID: <code>${targetId}</code>\n` +
+      `📝 Назва: <b>${escapeHtml(name)}</b>\n\n` +
+      `<i>Тепер ця гілка з'явиться у списку при /settings → 📌 Налаштувати гілки.</i>`,
+      { parse_mode: 'HTML' }
+    );
+  });
+
   // Команда /set_sheet — зміна посилання на Google Таблицю
   bot.command('set_sheet', async (ctx) => {
     const permitted = await isAdmin(ctx);

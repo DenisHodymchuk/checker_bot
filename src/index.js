@@ -59,6 +59,7 @@ async function main() {
       { command: 'set', description: 'Встановити кроки колезі (адмін)' },
       { command: 'paid', description: 'Зафіксувати оплату штрафу (адмін)' },
       { command: 'set_topic', description: 'Призначити гілку для скрінів/звітів/штрафів (адмін)' },
+      { command: 'topic_name', description: 'Задати назву гілки вручну за ID (адмін)' },
       { command: 'set_sheet_url', description: 'Підключити автозапис у Google Таблицю (адмін)' },
       { command: 'settings', description: 'Панель налаштувань (адмін)' },
       { command: 'help', description: 'Правила та довідка' },
@@ -116,6 +117,23 @@ async function main() {
       }
     } catch (err) {
       console.warn('Помилка обробки додавання бота в групу:', err.message);
+    }
+  });
+
+  // Автоматичне запам'ятовування гілок (тем) групи при їх створенні або перейменуванні
+  bot.on(['forum_topic_created', 'forum_topic_edited'], async (ctx) => {
+    try {
+      const msg = ctx.msg || ctx.message;
+      const threadId = String(msg?.message_thread_id ?? '');
+      const name = msg?.forum_topic_created?.name || msg?.forum_topic_edited?.name || '';
+      if (!threadId || !ctx.chat) return;
+
+      const { saveKnownTopic } = require('./utils/topic');
+      await queries.setSetting('group_chat_id', String(ctx.chat.id));
+      await saveKnownTopic(threadId, name);
+      console.log(`[Topic] Запам'ятовано гілку «${name}» (ID: ${threadId}) у групі ${ctx.chat.id}`);
+    } catch (err) {
+      console.warn('Помилка обробки події гілки:', err.message);
     }
   });
 

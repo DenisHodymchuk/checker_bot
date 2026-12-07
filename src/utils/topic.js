@@ -13,6 +13,7 @@ function extractTopicName(ctx) {
     msg.reply_to_message?.forum_topic_edited?.name ||
     msg.forum_topic_created?.name ||
     msg.forum_topic_edited?.name ||
+    msg.reply_to_message?.forum_topic_created?.name ||
     '';
   return rawName.trim();
 }
@@ -46,7 +47,8 @@ async function saveKnownTopic(threadId, name) {
   const topics = await getKnownTopics();
   const cleanName = name ? name.trim() : '';
 
-  if (cleanName && topics[tid] !== cleanName) {
+  if (cleanName) {
+    // Оновлюємо назву завжди, навіть якщо вже є запис (включно із заглушкою «Гілка #ID»)
     topics[tid] = cleanName;
     await queries.setSetting('known_topics', JSON.stringify(topics));
   } else if (!topics[tid]) {
