@@ -121,20 +121,23 @@ async function main() {
   });
 
   // Автоматичне запам'ятовування гілок (тем) групи при їх створенні або перейменуванні
-  bot.on(['forum_topic_created', 'forum_topic_edited'], async (ctx) => {
+  bot.on('message', async (ctx, next) => {
     try {
       const msg = ctx.msg || ctx.message;
-      const threadId = String(msg?.message_thread_id ?? '');
-      const name = msg?.forum_topic_created?.name || msg?.forum_topic_edited?.name || '';
-      if (!threadId || !ctx.chat) return;
-
-      const { saveKnownTopic } = require('./utils/topic');
-      await queries.setSetting('group_chat_id', String(ctx.chat.id));
-      await saveKnownTopic(threadId, name);
-      console.log(`[Topic] Запам'ятовано гілку «${name}» (ID: ${threadId}) у групі ${ctx.chat.id}`);
+      if (msg?.forum_topic_created || msg?.forum_topic_edited) {
+        const threadId = String(msg?.message_thread_id ?? '');
+        const name = msg?.forum_topic_created?.name || msg?.forum_topic_edited?.name || '';
+        if (threadId && ctx.chat) {
+          const { saveKnownTopic } = require('./utils/topic');
+          await queries.setSetting('group_chat_id', String(ctx.chat.id));
+          await saveKnownTopic(threadId, name);
+          console.log(`[Topic] Запам'ятовано гілку «${name}» (ID: ${threadId}) у групі ${ctx.chat.id}`);
+        }
+      }
     } catch (err) {
       console.warn('Помилка обробки події гілки:', err.message);
     }
+    return next();
   });
 
   // Автоматична реєстрація нових учасників при вході в групу
