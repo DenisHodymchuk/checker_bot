@@ -60,10 +60,11 @@ async function main() {
       { command: 'paid', description: 'Зафіксувати оплату штрафу (адмін)' },
       { command: 'set_topic', description: 'Призначити гілку для скрінів/звітів/штрафів (адмін)' },
       { command: 'topic_name', description: 'Задати назву гілки вручну за ID (адмін)' },
+      { command: 'topic_id', description: 'Показати ID поточної гілки (адмін)' },
       { command: 'set_sheet_url', description: 'Підключити автозапис у Google Таблицю (адмін)' },
       { command: 'settings', description: 'Панель налаштувань (адмін)' },
       { command: 'help', description: 'Правила та довідка' },
-    ]);
+    ], { language_code: 'uk' });
     console.log('📋 Команди бота зареєстровані в меню Telegram.');
   } catch (err) {
     console.warn('Не вдалося встановити команди меню:', err.message);
@@ -121,18 +122,23 @@ async function main() {
   });
 
   // Автоматичне запам'ятовування гілок (тем) групи при їх створенні або перейменуванні
+  const rememberTopic = async (chat, threadId, name) => {
+    if (!chat || !threadId) return;
+    const { saveKnownTopic } = require('./utils/topic');
+    await queries.setSetting('group_chat_id', String(chat.id));
+    await saveKnownTopic(String(threadId), name || '');
+    if (name) {
+      console.log(`[Topic] Запам'ятовано гілку «${name}» (ID: ${threadId}) у групі ${chat.id}`);
+    }
+  };
+
   bot.on('message', async (ctx, next) => {
     try {
       const msg = ctx.msg || ctx.message;
       if (msg?.forum_topic_created || msg?.forum_topic_edited) {
-        const threadId = String(msg?.message_thread_id ?? '');
+        const threadId = msg?.message_thread_id ?? '';
         const name = msg?.forum_topic_created?.name || msg?.forum_topic_edited?.name || '';
-        if (threadId && ctx.chat) {
-          const { saveKnownTopic } = require('./utils/topic');
-          await queries.setSetting('group_chat_id', String(ctx.chat.id));
-          await saveKnownTopic(threadId, name);
-          console.log(`[Topic] Запам'ятовано гілку «${name}» (ID: ${threadId}) у групі ${ctx.chat.id}`);
-        }
+        await rememberTopic(ctx.chat, threadId, name);
       }
     } catch (err) {
       console.warn('Помилка обробки події гілки:', err.message);

@@ -13,7 +13,6 @@ function extractTopicName(ctx) {
     msg.reply_to_message?.forum_topic_edited?.name ||
     msg.forum_topic_created?.name ||
     msg.forum_topic_edited?.name ||
-    msg.reply_to_message?.forum_topic_created?.name ||
     '';
   return rawName.trim();
 }

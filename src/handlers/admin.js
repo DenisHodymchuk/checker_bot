@@ -196,14 +196,12 @@ function registerAdminHandlers(bot, schedulerCallbacks = {}) {
       await saveKnownTopic(threadId, topicName);
     }
 
-    // Одразу прив'язуємо поточну гілку для сканування скрінів за замовчуванням (навіть якщо не натиснули кнопку)
-    await queries.setSetting('steps_topic_id', threadId);
-
     // Автоматично синхронізуємо та звіряємо дані з Google Таблицею при підключенні до чату
     runImport().catch(err => console.warn('[AutoSync] Помилка звірки при /set_group:', err.message));
 
     const knownTopics = await getKnownTopics();
     const currentLabel = formatTopicLabel(threadId, knownTopics, 'Поточна гілка');
+    const nameKnown = Boolean(knownTopics[threadId]);
 
     const keyboard = new InlineKeyboard()
       .text('📸 Сканувати скріни кроків тут', `bind_here:steps:${threadId}`)
@@ -217,11 +215,17 @@ function registerAdminHandlers(bot, schedulerCallbacks = {}) {
       .row()
       .text('✅ Усе разом у цій гілці', `bind_here:all:${threadId}`);
 
+    let hint = '';
+    if (!nameKnown && threadId !== 'general') {
+      hint = `\n\n⚠️ <b>Бот ще не знає назву цієї гілки!</b> Щоб задати її вручну, виконайте:\n<code>/topic_name ${threadId} Назва гілки</code>`;
+    }
+
     await ctx.reply(
-      `📌 <b>Налаштування гілки:</b> ${escapeHtml(currentLabel)}\n\n` +
+      `📌 <b>Налаштування гілки:</b> ${escapeHtml(currentLabel)}\n` +
+      `🆔 <b>ID гілки:</b> <code>${threadId}</code>\n\n` +
       `✅ Групу підключено та запущено звірку з Google Таблицею!\n` +
       `💡 <i>Щоб бот проаналізував скріни за попередні дні, які були надіслані до його додавання в чат, просто виділіть їх і перешліть (Forward) боту або сюди в гілку скрінів (або дайте відповідь <code>/scan</code> на фото).</i>\n\n` +
-      `Оберіть кнопкою нижче, що саме бот має робити в цій гілці:`,
+      `Оберіть кнопкою нижче, що саме бот має робити в цій гілці:` + hint,
       {
         parse_mode: 'HTML',
         reply_markup: keyboard,
@@ -266,6 +270,37 @@ function registerAdminHandlers(bot, schedulerCallbacks = {}) {
       `📌 ID: <code>${targetId}</code>\n` +
       `📝 Назва: <b>${escapeHtml(name)}</b>\n\n` +
       `<i>Тепер ця гілка з'явиться у списку при /settings → 📌 Налаштувати гілки.</i>`,
+      { parse_mode: 'HTML' }
+    );
+  });
+
+  // Команда /topic_id — показує ID поточної гілки та допомагає задати їй назву
+  bot.command('topic_id', async (ctx) => {
+    const permitted = await isAdmin(ctx);
+    if (!permitted) {
+      return ctx.reply('⛔️ Тільки адміністратор може переглядати гілки.');
+    }
+
+    const threadId = ctx.message?.message_thread_id ? String(ctx.message.message_thread_id) : 'general';
+    const knownTopics = await getKnownTopics();
+    const currentName = knownTopics[threadId] || extractTopicName(ctx) || (threadId === 'general' ? 'Основний чат' : `Гілка #${threadId}`);
+
+    let listText = '📋 <b>Відомі гілки:</b>\n\n';
+    const entries = Object.entries(knownTopics);
+    if (entries.length === 0) {
+      listText += '<i>Поки що бот не знає жодної гілки.</i>\n';
+    } else {
+      for (const [tid, tName] of entries) {
+        const mark = tid === threadId ? '👉' : '•';
+        listText += `${mark} ID: <code>${tid}</code> — ${escapeHtml(tName)}\n`;
+      }
+    }
+
+    await ctx.reply(
+      `📍 <b>Поточна гілка:</b> ${escapeHtml(currentName)}\n` +
+      `🆔 <b>ID:</b> <code>${threadId}</code>\n\n` +
+      listText +
+      `\nЩоб задати назву: <code>/topic_name ${threadId} Назва гілки</code>`,
       { parse_mode: 'HTML' }
     );
   });
