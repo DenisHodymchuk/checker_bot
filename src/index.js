@@ -62,6 +62,7 @@ async function main() {
       { command: 'topic_name', description: 'Задати назву гілки вручну за ID (адмін)' },
       { command: 'topic_id', description: 'Показати ID поточної гілки (адмін)' },
       { command: 'set_sheet_url', description: 'Підключити автозапис у Google Таблицю (адмін)' },
+      { command: 'sheet_check', description: 'Діагностика підключення Google Таблиці (адмін)' },
       { command: 'settings', description: 'Панель налаштувань (адмін)' },
       { command: 'help', description: 'Правила та довідка' },
     ], { language_code: 'uk' });

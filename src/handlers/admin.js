@@ -30,6 +30,7 @@ const {
   runImport,
   syncAllUsersToSheet,
   syncUserStepsToSheet,
+  getSheetStatus,
 } = require('../services/google_sheet');
 
 /**
@@ -91,7 +92,14 @@ async function buildSettingsView() {
   text += `💸 <b>Штраф:</b> <code>${penaltyAmount} грн</code> (з 3-го пропуску)\n`;
   text += `🏦 <b>Штрафна банка:</b> <code>${formatNumber(totalBank)} грн</code> (<a href="${jarUrl}">Monobank</a>)\n`;
   text += `👥 <b>Активних учасників:</b> ${activeUsers.length}\n`;
-  text += `📗 <b>Google Таблиця:</b> <a href="${sheetUrl}">Відкрити таблицю</a> (${hasWriteAccess ? '✅ Автозапис увімкнено' : '📥 Читання / очікує скрипт запису'})\n`;
+  text += `📗 <b>Google Таблиця:</b> <a href="${sheetUrl}">Відкрити таблицю</a>\n`;
+  text += `   └ Запис: ${hasWriteAccess ? '✅ Автозапис увімкнено' : '❌ Автозапис НЕ налаштовано'}\n`;
+  if (!hasWriteAccess) {
+    text += `   └ ⚠️ Кроки зберігаються в БД, але не записуються в таблицю!\n`;
+    text += `   └ 👉 Виконайте: <code>/sheet_check</code> для діагностики\n`;
+  } else {
+    text += `   └ 👉 Перевірити: <code>/sheet_check</code>\n`;
+  }
   text += `💬 <b>Груповий чат:</b> ${groupChatId ? `<code>ID: ${groupChatId}</code> ✅` : '⚠️ Не підключено (напишіть /set_group у групі)'}\n\n`;
 
   text += `<b>📌 Розподіл по гілках (темах):</b>\n`;
@@ -116,6 +124,8 @@ async function buildSettingsView() {
     .row()
     .text('🔄 Звірити з Google Таблицею', 'admin_import_sheet')
     .text('📗 Налаштувати запис у Таблицю', 'admin_sheet_help')
+    .row()
+    .text('📊 Діагностика таблиці', 'admin_sheet_check')
     .row()
     .text('🏦 Штрафна банка', 'admin_view_bank')
     .text('👥 Список колег', 'admin_view_users')
@@ -303,6 +313,60 @@ function registerAdminHandlers(bot, schedulerCallbacks = {}) {
       `\nЩоб задати назву: <code>/topic_name ${threadId} Назва гілки</code>`,
       { parse_mode: 'HTML' }
     );
+  });
+
+  // Команда /sheet_check — діагностика підключення Google Таблиці
+  bot.command('sheet_check', async (ctx) => {
+    const permitted = await isAdmin(ctx);
+    if (!permitted) {
+      return ctx.reply('⛔️ Тільки адміністратор може перевіряти статус таблиці.');
+    }
+
+    const statusMsg = await ctx.reply('⏳ Перевіряю підключення до Google Таблиці...');
+    try {
+      const status = await getSheetStatus();
+
+      let text = '📊 <b>Діагностика Google Таблиці</b>\n\n';
+
+      text += `<b>Статус:</b> ${status.configured ? '✅ Налаштовано' : '❌ НЕ налаштовано'}\n`;
+      text += `<b>Метод запису:</b> `;
+      if (status.method === 'apps_script') text += 'Google Apps Script\n';
+      else if (status.method === 'service_account') text += 'Google Service Account\n';
+      else text += '❌ Не налаштовано\n';
+
+      text += `\n<b>Дані таблиці:</b>\n`;
+      text += `• Sheet ID: <code>${status.sheetId}</code>\n`;
+      text += `• GID: <code>${status.gid}</code>\n`;
+      text += `• Посилання: ${status.sheetUrl}\n`;
+
+      text += `\n<b>Завантаження учасників:</b>\n`;
+      if (status.fetchError) {
+        text += `❌ <b>Помилка!</b> ${escapeHtml(status.fetchError)}\n`;
+        text += `\n<i>Можливо, таблиця не публічна (доступ "Усі хто має посилання").</i>\n`;
+      } else {
+        text += `✅ Знайдено <b>${status.participantsCount}</b> учасників\n`;
+      }
+
+      text += `\n<b>Запис у таблицю:</b>\n`;
+      if (status.method === 'apps_script') {
+        text += `✅ Apps Script URL налаштований\n`;
+        text += `\n<i>Якщо кроки не записуються — перевірте логи на Render (повідомлення "[GoogleSheet]").</i>\n`;
+      } else if (status.method === 'service_account') {
+        text += `✅ Service Account JSON налаштований\n`;
+      } else {
+        text += `❌ <b>Запис у таблицю НЕ налаштований!</b>\n`;
+        text += `\n<i>Щоб увімкнути автозапис:</i>\n`;
+        text += `<b>Варіант 1 — Apps Script (простіше):</b>\n`;
+        text += `1. Відкрийте таблицю → Розширення → Apps Script\n`;
+        text += `2. Вставте код із файлу <code>scripts/google_apps_script.gs</code>\n`;
+        text += `3. Розгорнути → Нове розгортання → Веб-додаток → Доступ: Усі\n`;
+        text += `4. Надішліть боту: <code>/set_sheet_url URL</code>\n`;
+      }
+
+      await ctx.reply(text, { parse_mode: 'HTML', reply_parameters: { message_id: statusMsg.message_id } });
+    } catch (err) {
+      await ctx.reply(`❌ Помилка діагностики: ${escapeHtml(err.message)}`, { reply_parameters: { message_id: statusMsg.message_id } });
+    }
   });
 
   // Команда /set_sheet — зміна посилання на Google Таблицю
@@ -970,6 +1034,69 @@ function registerAdminHandlers(bot, schedulerCallbacks = {}) {
       parse_mode: 'HTML',
       reply_markup: keyboard,
     });
+  });
+
+  // Діагностика підключення Google Таблиці (кнопка в /settings)
+  bot.callbackQuery('admin_sheet_check', async (ctx) => {
+    const permitted = await isAdmin(ctx);
+    if (!permitted) {
+      return ctx.answerCallbackQuery({ text: 'Немає доступу!', show_alert: true });
+    }
+    await ctx.answerCallbackQuery({ text: 'Перевіряю таблицю...' });
+
+    try {
+      const status = await getSheetStatus();
+
+      let text = '📊 <b>Діагностика Google Таблиці</b>\n\n';
+
+      text += `<b>Статус:</b> ${status.configured ? '✅ Налаштовано' : '❌ НЕ налаштовано'}\n`;
+      text += `<b>Метод запису:</b> `;
+      if (status.method === 'apps_script') text += 'Google Apps Script\n';
+      else if (status.method === 'service_account') text += 'Google Service Account\n';
+      else text += '❌ Не налаштовано\n';
+
+      text += `\n<b>Дані таблиці:</b>\n`;
+      text += `• Sheet ID: <code>${status.sheetId}</code>\n`;
+      text += `• GID: <code>${status.gid}</code>\n`;
+      text += `• <a href="${status.sheetUrl}">Відкрити таблицю</a>\n`;
+
+      text += `\n<b>Завантаження учасників:</b>\n`;
+      if (status.fetchError) {
+        text += `❌ <b>Помилка!</b> ${escapeHtml(status.fetchError)}\n`;
+        text += `\n<i>Можливо, таблиця не публічна (доступ "Усі хто має посилання").</i>\n`;
+      } else {
+        text += `✅ Знайдено <b>${status.participantsCount}</b> учасників\n`;
+      }
+
+      text += `\n<b>Запис у таблицю:</b>\n`;
+      if (status.method === 'apps_script') {
+        text += `✅ Apps Script URL налаштований\n`;
+        text += `\n<i>Якщо кроки не записуються — перевірте логи на Render.</i>\n`;
+      } else if (status.method === 'service_account') {
+        text += `✅ Service Account JSON налаштований\n`;
+      } else {
+        text += `❌ <b>Запис НЕ налаштований!</b>\n`;
+        text += `\n<i>Відкрийте таблицю → Розширення → Apps Script → вставте код із <code>scripts/google_apps_script.gs</code> → Розгорнути → Веб-додаток (Доступ: Усі) → надішліть URL:</i>\n`;
+        text += `<code>/set_sheet_url URL</code>\n`;
+      }
+
+      const keyboard = new InlineKeyboard()
+        .text('🔄 Перевірити ще раз', 'admin_sheet_check')
+        .row()
+        .text('⬅️ До налаштувань', 'admin_refresh_settings');
+
+      await ctx.editMessageText(text, {
+        parse_mode: 'HTML',
+        reply_markup: keyboard,
+        link_preview_options: { is_disabled: true },
+      });
+    } catch (err) {
+      const keyboard = new InlineKeyboard().text('⬅️ До налаштувань', 'admin_refresh_settings');
+      await ctx.editMessageText(`❌ Помилка діагностики: ${escapeHtml(err.message)}`, {
+        parse_mode: 'HTML',
+        reply_markup: keyboard,
+      });
+    }
   });
 
   // Вибір конкретної гілки для ролі (steps | reports | penalties | reminders)

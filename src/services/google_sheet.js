@@ -231,6 +231,7 @@ async function getServiceAccountToken(saJsonStr) {
  */
 async function pushUpdatesToGoogleSheet(updates) {
   if (!Array.isArray(updates) || updates.length === 0) {
+    console.log('[GoogleSheet] Пропуск: немає оновлень');
     return { pushed: false, reason: 'no_updates' };
   }
 
@@ -240,6 +241,9 @@ async function pushUpdatesToGoogleSheet(updates) {
   }
   const gid = (await queries.getSetting('google_sheet_gid', DEFAULT_SHEET_GID)) || DEFAULT_SHEET_GID;
 
+  console.log(`[GoogleSheet] Спроба запису ${updates.length} оновлень (gid=${gid})`);
+  console.log(`[GoogleSheet] Метод: ${scriptUrl ? 'Apps Script' : (config.googleServiceAccountJson ? 'Service Account' : 'НЕ НАЛАШТОВАНО')}`);
+
   if (scriptUrl) {
     try {
       const res = await postToAppsScript(scriptUrl, {
@@ -247,9 +251,11 @@ async function pushUpdatesToGoogleSheet(updates) {
         gid,
         updates,
       });
+      console.log(`[GoogleSheet] ✅ Запис через Apps Script успішний:`, JSON.stringify(res));
       return { pushed: true, method: 'apps_script', result: res };
     } catch (err) {
-      console.warn('[GoogleSheet] Помилка запису через Apps Script:', err.message);
+      console.warn(`[GoogleSheet] ❌ Помилка запису через Apps Script:`, err.message);
+      console.warn(`[GoogleSheet] URL: ${scriptUrl}`);
     }
   }
 
@@ -315,13 +321,17 @@ async function pushUpdatesToGoogleSheet(updates) {
           }
         );
         const apiData = await apiRes.json();
+        console.log(`[GoogleSheet] ✅ Запис через Service Account: ${valueRanges.length} клітинок, HTTP ${apiRes.status}`);
         return { pushed: true, method: 'service_account', result: apiData };
+      } else {
+        console.warn(`[GoogleSheet] ⚠️ Не знайдено учасників у таблиці для ${updates.length} оновлень`);
       }
     } catch (err) {
-      console.warn('[GoogleSheet] Помилка запису через Service Account:', err.message);
+      console.warn('[GoogleSheet] ❌ Помилка запису через Service Account:', err.message);
     }
   }
 
+  console.warn('[GoogleSheet] ❌ Запис у таблицю НЕ налаштовано — немає ні Apps Script URL, ні Service Account');
   return { pushed: false, reason: 'not_configured' };
 }
 
@@ -330,14 +340,22 @@ async function pushUpdatesToGoogleSheet(updates) {
  */
 async function syncUserStepsToSheet(userId, date, steps) {
   const user = await queries.getUser(userId);
-  if (!user) return;
+  if (!user) {
+    console.warn(`[GoogleSheet] syncUserStepsToSheet: користувача ${userId} не знайдено`);
+    return;
+  }
 
   const yearMonth = String(date).slice(0, 7);
   const dayNum = Number(String(date).slice(8, 10));
-  if (!dayNum || dayNum < 1 || dayNum > 31) return;
+  if (!dayNum || dayNum < 1 || dayNum > 31) {
+    console.warn(`[GoogleSheet] syncUserStepsToSheet: некоректний день ${date}`);
+    return;
+  }
 
   const stats = await queries.getUserMonthStats(userId, yearMonth);
   const penaltiesText = stats ? `${stats.missedDays}/${stats.graceLimit}` : '0/2';
+
+  console.log(`[GoogleSheet] Синхронізація: @${user.username || '?'} (${user.first_name}) — ${steps} кроків за ${date} (день ${dayNum}), штрафи: ${penaltiesText}`);
 
   await pushUpdatesToGoogleSheet([
     {
@@ -506,6 +524,42 @@ async function runImport(options = {}) {
   };
 }
 
+/**
+ * Повертає деталений статус налаштування Google Таблиці для діагностики
+ */
+async function getSheetStatus() {
+  const sheetId = await queries.getSetting('google_sheet_id', DEFAULT_SHEET_ID);
+  const gid = await queries.getSetting('google_sheet_gid', DEFAULT_SHEET_GID);
+  const scriptUrl = (await queries.getSetting('google_script_url', config.googleScriptUrl || '')).trim();
+  const saRaw = (await queries.getSetting('google_service_account', config.googleServiceAccountJson || '')).trim();
+
+  let method = 'none';
+  if (scriptUrl) method = 'apps_script';
+  else if (saRaw) method = 'service_account';
+
+  // Тестово завантажуємо учасників
+  let participantsCount = 0;
+  let fetchError = '';
+  try {
+    const participants = await fetchSheetParticipants();
+    participantsCount = participants.length;
+  } catch (err) {
+    fetchError = err.message;
+  }
+
+  return {
+    configured: method !== 'none',
+    method,
+    sheetId: sheetId || DEFAULT_SHEET_ID,
+    gid: gid || DEFAULT_SHEET_GID,
+    sheetUrl: sheetId ? `https://docs.google.com/spreadsheets/d/${sheetId}/edit#gid=${gid}` : '',
+    hasScriptUrl: Boolean(scriptUrl),
+    hasServiceAccount: Boolean(saRaw),
+    participantsCount,
+    fetchError,
+  };
+}
+
 module.exports = {
   DEFAULT_SHEET_ID,
   DEFAULT_SHEET_GID,
@@ -518,4 +572,5 @@ module.exports = {
   syncUserStepsToSheet,
   syncAllUsersToSheet,
   runImport,
+  getSheetStatus,
 };
